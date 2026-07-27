@@ -414,6 +414,15 @@ void setCompareView(int view, bool showMargin, int blankColor, int caretLineTran
 
         if (showMargin && marginNum >= 0)
         {
+            // Linux: margins are PER-WIDGET and every document owns its own
+            // ScintillaView, so the SCI_SETMARGINS bump done at plugin READY
+            // (allocateMarginNum) only reached the tabs current at that
+            // moment. Make sure THIS view's widget actually has the compare
+            // margin before configuring it — SETMARGINWIDTHN on a margin
+            // beyond SCI_GETMARGINS is silently ignored.
+            if ((int)CallScintilla(view, SCI_GETMARGINS, 0, 0) <= marginNum)
+                CallScintilla(view, SCI_SETMARGINS, marginNum + 1, 0);
+
             CallScintilla(view, SCI_SETMARGINMASKN,      marginNum,
                           (intptr_t)(MARKER_MASK_SYMBOL | MARKER_MASK_ARROW));
             CallScintilla(view, SCI_SETMARGINWIDTHN,      marginNum, gMarginWidth);
