@@ -1065,6 +1065,19 @@ static void navigateInChangedLine(bool forward)
 //  Scroll sync
 // =====================================================================
 
+// First-visible-line / x-offset values WE programmatically set on each view
+// during a sync. GTK delivers SCN_UPDATEUI asynchronously (at the next paint),
+// long after syncScrollPositions() returned and cleared `syncingScroll` — so
+// unlike Windows (synchronous SendMessage) the re-entrancy flag alone cannot
+// stop the echo: sync A→B, B's UPDATEUI arrives later, sync B→A, A's arrives,
+// … and because the alignment mapping is not inverse-consistent the two panes
+// never converge — an infinite relayout storm that starves GTK layout (blank
+// pane, "layout continuously requested" / "snapshot without allocation").
+// handleUpdateUI recognizes and swallows the echo via these markers; the
+// equality guards below additionally make a converged sync a no-op.
+static intptr_t expectedSyncPos[2] = { -1, -1 };
+static intptr_t expectedSyncX[2]   = { -1, -1 };
+
 static void syncScrollPositions(int changedView)
 {
     if (!compareMode || !scrollSyncEnabled || syncingScroll)
@@ -1075,31 +1088,32 @@ static void syncScrollPositions(int changedView)
     int otherView = getOtherViewId(changedView);
     intptr_t firstVisible = getFirstVisibleLine(changedView);
 
-    // Use the alignment info for accurate sync if available
+    // Target first-visible line for the other view (alignment-aware if we have
+    // alignment info).
+    intptr_t target = firstVisible;
     if (!activeSummary.alignmentInfo.empty())
     {
         intptr_t docLine = getDocLineFromVisible(changedView, firstVisible);
-
-        // Find matching line in alignment info
         intptr_t matchLine = otherViewMatchingLine(changedView, docLine);
         if (matchLine >= 0)
-        {
-            intptr_t visibleMatchLine = getVisibleFromDocLine(otherView, matchLine);
-            CallScintilla(otherView, SCI_SETFIRSTVISIBLELINE, visibleMatchLine, 0);
-        }
-        else
-        {
-            CallScintilla(otherView, SCI_SETFIRSTVISIBLELINE, firstVisible, 0);
-        }
-    }
-    else
-    {
-        CallScintilla(otherView, SCI_SETFIRSTVISIBLELINE, firstVisible, 0);
+            target = getVisibleFromDocLine(otherView, matchLine);
     }
 
-    // Also sync horizontal scroll
+    // Only touch the other view when it actually needs to move — a redundant
+    // SETFIRSTVISIBLELINE would still fire UPDATEUI machinery for nothing.
+    if (getFirstVisibleLine(otherView) != target)
+    {
+        expectedSyncPos[otherView] = target;
+        CallScintilla(otherView, SCI_SETFIRSTVISIBLELINE, target, 0);
+    }
+
+    // Also sync horizontal scroll (same guard).
     intptr_t xOffset = CallScintilla(changedView, SCI_GETXOFFSET, 0, 0);
-    CallScintilla(otherView, SCI_SETXOFFSET, xOffset, 0);
+    if (CallScintilla(otherView, SCI_GETXOFFSET, 0, 0) != xOffset)
+    {
+        expectedSyncX[otherView] = xOffset;
+        CallScintilla(otherView, SCI_SETXOFFSET, xOffset, 0);
+    }
 
     syncingScroll = false;
 }
@@ -1794,17 +1808,28 @@ static void handleReady()
 
 static void registerToolbarIcon(int funcIdx, const char *iconFile)
 {
+    // The Linux host takes lParam as a FULL path to the PNG (it g_file_tests
+    // the string literally and loads a "<stem>_dark.png" sibling in dark mode —
+    // it does NOT resolve bare names against the plugin dir). Build
+    // <NPPM_GETPLUGINHOMEPATH>/ComparePlus/<iconFile>.
+    static std::string pluginDir;
+    if (pluginDir.empty())
+    {
+        char buf[2048] = { 0 };
+        if (nppData._sendMessage(nppData._nppHandle, NPPM_GETPLUGINHOMEPATH,
+                                 sizeof(buf), (intptr_t)buf) && buf[0])
+            pluginDir = std::string(buf) + "/ComparePlus/";
+    }
+
+    const std::string iconPath = pluginDir + iconFile;
     nppData._sendMessage(nppData._nppHandle,
                          NPPM_ADDTOOLBARICON_FORDARKMODE,
                          (uintptr_t)funcItem[funcIdx]._cmdID,
-                         (intptr_t)iconFile);
+                         (intptr_t)iconPath.c_str());   // host strdups the path
 }
 
 static void handleToolbarModification()
 {
-    // Register toolbar icons — filenames are relative to the plugin directory.
-    // The host looks in <NPPM_GETPLUGINHOMEPATH>/ComparePlus/{iconFile}
-    // (e.g. ~/Library/Application Support/Nextpad++/plugins/ComparePlus/{iconFile})
     if (Settings.EnableToolbar) {
         if (Settings.CompareTB)       registerToolbarIcon(1,  "Compare.png");         // Compare
         if (Settings.CompareSelTB)    registerToolbarIcon(2,  "CompareLines.png");    // Compare Selections
@@ -1873,13 +1898,36 @@ static void handleFileSaved(intptr_t buffId)
 }
 
 
-static void handleUpdateUI(NppHandle viewHandle)
+static void handleUpdateUI(NppHandle viewHandle, int updated)
 {
     if (!compareMode || !scrollSyncEnabled)
         return;
 
+    // Only scroll changes participate in sync — caret moves, content and
+    // styling updates also fire SCN_UPDATEUI (the Windows original filters
+    // exactly the same way).
+    if (!(updated & (SC_UPDATE_V_SCROLL | SC_UPDATE_H_SCROLL)))
+        return;
+
     int view = getViewIdSafe(viewHandle);
     if (view < 0)
+        return;
+
+    // Swallow the echo of our own programmatic scroll on this view.
+    bool echo = false;
+    if (expectedSyncPos[view] >= 0 &&
+        getFirstVisibleLine(view) == expectedSyncPos[view])
+    {
+        expectedSyncPos[view] = -1;
+        echo = true;
+    }
+    if (expectedSyncX[view] >= 0 &&
+        CallScintilla(view, SCI_GETXOFFSET, 0, 0) == expectedSyncX[view])
+    {
+        expectedSyncX[view] = -1;
+        echo = true;
+    }
+    if (echo)
         return;
 
     syncScrollPositions(view);
@@ -2156,7 +2204,7 @@ extern "C" NPP_EXPORT void beNotified(SCNotification* notifyCode)
             break;
 
         case SCN_UPDATEUI:
-            handleUpdateUI(hwndFrom);
+            handleUpdateUI(hwndFrom, (int)notifyCode->updated);
             break;
 
         case SCN_MODIFIED:
