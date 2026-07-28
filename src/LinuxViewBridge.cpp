@@ -86,6 +86,47 @@ static Notebooks findNotebooks()
     return nbs;
 }
 
+// ── notebook cache ──────────────────────────────────────────────────────────
+// findNotebooks() walks the host's ENTIRE widget tree. Uncached, every single
+// CallScintilla paid that walk — a compare issues tens of thousands of per-line
+// SCI calls, which turned an instant diff into seconds (measured: 1.86 s for a
+// 1200-line file pair; ~85 ms cached). The cache holds GObject WEAK pointers,
+// so a destroyed notebook nulls its slot automatically — a cached hit can
+// never be a dangling widget. Rescan policy:
+//   • primary NULL (first call / window rebuilt)     → rescan now;
+//   • requested slot NULL (e.g. no split yet)        → rescan at most every
+//     100 ms, so a no-split steady state doesn't re-walk per call but a
+//     freshly-created split is still picked up promptly;
+//   • cpHostMoveToOtherVerticalView / cpHostResetView → force next rescan
+//     (we just changed the split ourselves).
+// All bridge calls run on the GTK main thread (the engine's worker threads
+// operate on pre-fetched data), so no locking is needed.
+static Notebooks g_nbCache;
+static gint64    g_nbScanTime = 0;   // monotonic µs of last scan; 0 = force
+
+static void nbCacheDropWeaks()
+{
+    if (g_nbCache.primary) g_object_remove_weak_pointer(G_OBJECT(g_nbCache.primary), (gpointer*)&g_nbCache.primary);
+    if (g_nbCache.secondV) g_object_remove_weak_pointer(G_OBJECT(g_nbCache.secondV), (gpointer*)&g_nbCache.secondV);
+    if (g_nbCache.secondH) g_object_remove_weak_pointer(G_OBJECT(g_nbCache.secondH), (gpointer*)&g_nbCache.secondH);
+    g_nbCache = Notebooks();
+}
+
+static void nbCacheRescan()
+{
+    nbCacheDropWeaks();
+    g_nbCache = findNotebooks();
+    if (g_nbCache.primary) g_object_add_weak_pointer(G_OBJECT(g_nbCache.primary), (gpointer*)&g_nbCache.primary);
+    if (g_nbCache.secondV) g_object_add_weak_pointer(G_OBJECT(g_nbCache.secondV), (gpointer*)&g_nbCache.secondV);
+    if (g_nbCache.secondH) g_object_add_weak_pointer(G_OBJECT(g_nbCache.secondH), (gpointer*)&g_nbCache.secondH);
+    g_nbScanTime = g_get_monotonic_time();
+}
+
+static void nbCacheInvalidate()
+{
+    g_nbScanTime = 0;
+}
+
 // Current page's ScintillaView of a notebook (page = scrolled window -> sci).
 static GtkWidget* notebookCurrentSci(GtkWidget* nb)
 {
@@ -109,8 +150,11 @@ static GtkWidget* notebookSciAt(GtkWidget* nb, int page)
 // only ever splits vertically — matching macOS moveToOtherVerticalView).
 static GtkWidget* viewNotebook(int viewNum)
 {
-    Notebooks nbs = findNotebooks();
-    return (viewNum == SUB_VIEW) ? nbs.secondV : nbs.primary;
+    GtkWidget** slot = (viewNum == SUB_VIEW) ? &g_nbCache.secondV : &g_nbCache.primary;
+    if (!g_nbCache.primary ||
+        (!*slot && g_get_monotonic_time() - g_nbScanTime > 100000))
+        nbCacheRescan();
+    return *slot;
 }
 
 // Resolved sci for CallScintilla(view): redirect wins; else the view's current
@@ -204,8 +248,8 @@ static void activateAppAction(const char* name)
         g_action_group_activate_action(G_ACTION_GROUP(app), name, nullptr);
 }
 
-void cpHostMoveToOtherVerticalView() { activateAppAction("move-to-vview"); }
-void cpHostResetView()               { activateAppAction("reset-view"); }
+void cpHostMoveToOtherVerticalView() { activateAppAction("move-to-vview"); nbCacheInvalidate(); }
+void cpHostResetView()               { activateAppAction("reset-view");    nbCacheInvalidate(); }
 
 // ── the routing _sendMessage ────────────────────────────────────────────────
 
