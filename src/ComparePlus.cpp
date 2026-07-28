@@ -2355,6 +2355,11 @@ static GtkWidget* dlgNew(const char* title, GtkWidget** contentOut, DlgCtx* d)
     gtk_window_set_modal(GTK_WINDOW(d->win), TRUE);
     if (cpParentWindow()) gtk_window_set_transient_for(GTK_WINDOW(d->win), cpParentWindow());
     gtk_window_set_resizable(GTK_WINDOW(d->win), FALSE);
+    // CRITICAL: gtk_window_close() would otherwise DESTROY the window, making
+    // every widget read after dlgRun() a use-after-free (crashed live in
+    // NextZip; same pattern here). Close only hides; callers destroy via
+    // dlgDestroy() after reading the values.
+    gtk_window_set_hide_on_close(GTK_WINDOW(d->win), TRUE);
 
     GtkWidget* outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_margin_start(outer, 14); gtk_widget_set_margin_end(outer, 14);
@@ -2362,6 +2367,11 @@ static GtkWidget* dlgNew(const char* title, GtkWidget** contentOut, DlgCtx* d)
     gtk_window_set_child(GTK_WINDOW(d->win), outer);
     *contentOut = outer;
     return outer;
+}
+
+static void dlgDestroy(DlgCtx* d)
+{
+    if (d && d->win) { gtk_window_destroy(GTK_WINDOW(d->win)); d->win = nullptr; }
 }
 
 static void dlgRun(DlgCtx* d)
@@ -2566,6 +2576,7 @@ static void showSettingsDialog()
             setStyles(Settings);
         }
     }
+    dlgDestroy(&d);
 }
 
 
@@ -2653,6 +2664,7 @@ static void showCompareOptionsDialog()
             setStyles(Settings);
         }
     }
+    dlgDestroy(&d);
 }
 
 
@@ -2696,6 +2708,7 @@ static void showDiffsVisualFiltersDialog()
             doCompare(false, false, /*skipSetup=*/true);
         }
     }
+    dlgDestroy(&d);
 }
 
 
