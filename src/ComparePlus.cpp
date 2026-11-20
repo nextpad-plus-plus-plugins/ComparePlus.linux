@@ -48,7 +48,7 @@
 // =====================================================================
 
 static const char* PLUGIN_NAME = "ComparePlus";
-static const char* PLUGIN_VERSION = "1.0.7";
+static const char* PLUGIN_VERSION = "1.0.8";
 
 
 // =====================================================================
@@ -100,7 +100,8 @@ static NavBar::Colors navBarColors()
 
 
 // Allocated marker IDs (base offset from NPPM_ALLOCATEMARKER)
-static int markerBaseId = -1;
+/* npplnx-8pu.16 — markerBaseId retired: ids go through physMarker()/
+ * physMask() (CompareHelpers.h), table picked by the layout probe. */
 
 // Active compare data
 static CompareSummary activeSummary;
@@ -230,23 +231,27 @@ static void        cpClipboardSetText(const std::string& text);
 
 static void setupMarkers()
 {
-    // Linux marker allocation is DIFFERENT from Windows/macOS.
+    // npplnx-8pu.16 — adaptive marker layout (decision D2/D4).
     //
-    // ComparePlus normally asks NPPM_ALLOCATEMARKER for a contiguous block of 16
-    // and offsets every marker id by the returned base (markerBaseId + Marker_t).
-    // That model can't work here: this host's shared marker space is already
-    // carved up — 2/3/4 (git gutter), 20 (bookmark), 21-24 (change history),
-    // 25-31 (folding) — and its NPPM_ALLOCATEMARKER pool starts at 25, so a
-    // 16-marker request (25+16 > 31) is always refused.
-    //
-    // Instead, the Marker_t enum (Engine.cpp / CompareHelpers.h) was remapped to
-    // the ABSOLUTE free ids {0,1,5..18}, dodging every reserved id, and
-    // markerBaseId is pinned to 0 so `markerBaseId + Marker_t` == the id itself.
-    // We still make the ALLOCATEMARKER call (harmless, keeps the host's marker
-    // bookkeeping honest for other plugins) but IGNORE its result.
+    // The logical enum is the macOS/Windows contiguous 0..15; the host
+    // layout decides the PHYSICAL ids. Probe: the git-gutter margin mask
+    // (SCI_GETMARGINMASKN(3)) is markers 2/3/4 (0x1C) on the shipped
+    // legacy layout and 15/16/17 after the Windows-parity remap.
+    //   legacy:   physical = {0,1,5..18} — the historical dodge around
+    //             the gutter/bookmark/history/fold ids (ARROW = 18
+    //             still overlaps hide-lines-end, pre-existing).
+    //   remapped: physical = logical 0..15 — 15 overlaps git-added,
+    //             accepted (D4): our symbols are only DEFINED while a
+    //             compare is live, exactly like shipped macOS (whose
+    //             16-marker ALLOCATEMARKER ask is always refused and
+    //             falls back to raw 0-15).
+    // The courtesy ALLOCATEMARKER call keeps the host's bookkeeping
+    // honest for other plugins; its grant cannot cover 16 on any layout,
+    // so the result is ignored on refusal — same as macOS.
+    cpLegacyLayout =
+        (CallScintilla(MAIN_VIEW, SCI_GETMARGINMASKN, 3, 0) & 0x38000) == 0;
     int allocated = -1;
     nppData._sendMessage(nppData._nppHandle, NPPM_ALLOCATEMARKER, 16, (intptr_t)&allocated);
-    markerBaseId = 0;
 
     // Allocate indicator for within-line changes
     allocateIndicator();
@@ -292,7 +297,7 @@ static void applyMarkerColors()
 
         for (int i = 0; i < 5; ++i)
         {
-            int mid = markerBaseId + lineMarkers[i];
+            int mid = physMarker(lineMarkers[i]);
             CallScintilla(view, SCI_MARKERDEFINE, mid, SC_MARK_BACKGROUND);
             CallScintilla(view, SCI_MARKERSETBACK, mid, lineColors[i]);
             CallScintilla(view, SCI_MARKERSETFORE, mid, lineColors[i]);
@@ -321,7 +326,7 @@ static void applyMarkerColors()
 
         for (const auto& s : symbols)
         {
-            int mid = markerBaseId + s.marker;
+            int mid = physMarker(s.marker);
             CallScintilla(view, SCI_MARKERDEFINE, mid, s.shape);
             CallScintilla(view, SCI_MARKERSETBACK, mid, s.color);
             CallScintilla(view, SCI_MARKERSETFORE, mid, s.color);
@@ -347,7 +352,7 @@ static void applyMarkerColors()
             // Build a mask of all our marker IDs
             int mask = 0;
             for (int m = 0; m < 16; ++m)
-                mask |= (1 << (markerBaseId + m));
+                mask |= (1 << physMarker(m));
             CallScintilla(view, SCI_SETMARGINMASKN, marginNum, mask);
         }
     }
@@ -909,10 +914,10 @@ static void navigateToDiff(bool forward, bool firstLast)
             while (startLine < totalLines && isLineMarked(view, startLine, searchMask))
                 ++startLine;
 
-            intptr_t nextDiff = CallScintilla(view, SCI_MARKERNEXT, startLine, searchMask);
+            intptr_t nextDiff = CallScintilla(view, SCI_MARKERNEXT, startLine, physMask(searchMask));
 
             if (nextDiff < 0 && Settings.WrapAround)
-                nextDiff = CallScintilla(view, SCI_MARKERNEXT, 0, searchMask);
+                nextDiff = CallScintilla(view, SCI_MARKERNEXT, 0, physMask(searchMask));
 
             if (nextDiff >= 0)
                 jumpToDiffLine(view, nextDiff);
@@ -924,10 +929,10 @@ static void navigateToDiff(bool forward, bool firstLast)
             while (startLine > 0 && isLineMarked(view, startLine, searchMask))
                 --startLine;
 
-            intptr_t prevDiff = CallScintilla(view, SCI_MARKERPREVIOUS, startLine, searchMask);
+            intptr_t prevDiff = CallScintilla(view, SCI_MARKERPREVIOUS, startLine, physMask(searchMask));
 
             if (prevDiff < 0 && Settings.WrapAround)
-                prevDiff = CallScintilla(view, SCI_MARKERPREVIOUS, totalLines - 1, searchMask);
+                prevDiff = CallScintilla(view, SCI_MARKERPREVIOUS, totalLines - 1, physMask(searchMask));
 
             if (prevDiff >= 0)
             {
@@ -1223,8 +1228,8 @@ static void doDiffSinceLastSave()
             if (line >= getLinesCount(view))
                 line = getLinesCount(view) - 1;
             if (line >= 0)
-                CallScintilla(view, SCI_MARKERADDSET, line, (1 << (markerBaseId + MARKER_REMOVED_LINE)) |
-                                                            (1 << (markerBaseId + MARKER_REMOVED_SYMBOL)));
+                CallScintilla(view, SCI_MARKERADDSET, line, physMask((1 << MARKER_REMOVED_LINE) |
+                                                                     (1 << MARKER_REMOVED_SYMBOL)));
         }
         else if (d.type == diff_type::DIFF_IN_2)
         {
@@ -1235,8 +1240,8 @@ static void doDiffSinceLastSave()
                 if (line < getLinesCount(view))
                 {
                     CallScintilla(view, SCI_MARKERADDSET, line,
-                        (1 << (markerBaseId + MARKER_ADDED_LINE)) |
-                        (1 << (markerBaseId + MARKER_ADDED_SYMBOL)));
+                        physMask((1 << MARKER_ADDED_LINE) |
+                                 (1 << MARKER_ADDED_SYMBOL)));
                 }
             }
         }
@@ -1378,8 +1383,8 @@ static void doCompareToClipboard()
                 if (line < getLinesCount(view))
                 {
                     CallScintilla(view, SCI_MARKERADDSET, line,
-                        (1 << (markerBaseId + MARKER_REMOVED_LINE)) |
-                        (1 << (markerBaseId + MARKER_REMOVED_SYMBOL)));
+                        physMask((1 << MARKER_REMOVED_LINE) |
+                                 (1 << MARKER_REMOVED_SYMBOL)));
                 }
             }
         }
@@ -1392,8 +1397,8 @@ static void doCompareToClipboard()
             if (line >= 0)
             {
                 CallScintilla(view, SCI_MARKERADDSET, line,
-                    (1 << (markerBaseId + MARKER_ADDED_LINE)) |
-                    (1 << (markerBaseId + MARKER_ADDED_SYMBOL)));
+                    physMask((1 << MARKER_ADDED_LINE) |
+                             (1 << MARKER_ADDED_SYMBOL)));
             }
         }
     }

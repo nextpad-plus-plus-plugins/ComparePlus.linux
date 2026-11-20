@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 # Keep PROJECT_VERSION in sync with PLUGIN_VERSION in src/ComparePlus.cpp.
-project(ComparePlus VERSION 1.0.7 LANGUAGES CXX)
+project(ComparePlus VERSION 1.0.8 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

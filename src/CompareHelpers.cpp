@@ -70,18 +70,20 @@ int  caretLineLayer[2] = { 0, 0 };
 
 void defineColor(int type, int color)
 {
-    CallScintilla(MAIN_VIEW, SCI_MARKERDEFINE,  type, SC_MARK_BACKGROUND);
-    CallScintilla(MAIN_VIEW, SCI_MARKERSETBACK, type, color);
+    const int id = physMarker(type);
+    CallScintilla(MAIN_VIEW, SCI_MARKERDEFINE,  id, SC_MARK_BACKGROUND);
+    CallScintilla(MAIN_VIEW, SCI_MARKERSETBACK, id, color);
 
-    CallScintilla(SUB_VIEW,  SCI_MARKERDEFINE,  type, SC_MARK_BACKGROUND);
-    CallScintilla(SUB_VIEW,  SCI_MARKERSETBACK, type, color);
+    CallScintilla(SUB_VIEW,  SCI_MARKERDEFINE,  id, SC_MARK_BACKGROUND);
+    CallScintilla(SUB_VIEW,  SCI_MARKERSETBACK, id, color);
 }
 
 
 void defineRgbaSymbol(int type, const unsigned char* rgba)
 {
-    CallScintilla(MAIN_VIEW, SCI_MARKERDEFINERGBAIMAGE, type, (intptr_t)rgba);
-    CallScintilla(SUB_VIEW,  SCI_MARKERDEFINERGBAIMAGE, type, (intptr_t)rgba);
+    const int id = physMarker(type);
+    CallScintilla(MAIN_VIEW, SCI_MARKERDEFINERGBAIMAGE, id, (intptr_t)rgba);
+    CallScintilla(SUB_VIEW,  SCI_MARKERDEFINERGBAIMAGE, id, (intptr_t)rgba);
 }
 
 
@@ -115,6 +117,16 @@ void setBlanksStyle(int view, int blankColor)
 }
 
 } // anonymous namespace
+
+// npplnx-8pu.16 — host marker layout, resolved in setupMarkers()
+// (ComparePlus.cpp) before any marker is defined or placed. External
+// linkage: CompareHelpers.h's inline translators and the engine's
+// cpPhysMask extern both bind here.
+bool cpLegacyLayout = true;
+
+// The engine places line marks itself (markLine, SCI_MARKERADDSET) and
+// externs this instead of including the UI headers.
+int cpPhysMask(int mask) { return physMask(mask); }
 
 
 // =====================================================================
@@ -209,14 +221,14 @@ std::vector<intptr_t> getAllBookmarkedLines(int view)
 void bookmarkMarkedLines(int view, int markMask)
 {
     const intptr_t linesCount = getLinesCount(view);
-    intptr_t line = CallScintilla(view, SCI_MARKERNEXT, 0, markMask);
+    intptr_t line = CallScintilla(view, SCI_MARKERNEXT, 0, physMask(markMask));
 
     while (line >= 0)
     {
         CallScintilla(view, SCI_MARKERADDSET, line, nppBookmarkMarker);
 
         if (++line < linesCount)
-            line = CallScintilla(view, SCI_MARKERNEXT, line, markMask);
+            line = CallScintilla(view, SCI_MARKERNEXT, line, physMask(markMask));
         else
             break;
     }
@@ -278,30 +290,30 @@ int showArrowSymbol(int view, intptr_t line, bool down)
 {
 #if HAVE_ICON_DATA
     const unsigned char* rgba = down ? icon_arrow_down : icon_arrow_up;
-    CallScintilla(view, SCI_MARKERDEFINERGBAIMAGE, MARKER_ARROW_SYMBOL, (intptr_t)rgba);
+    CallScintilla(view, SCI_MARKERDEFINERGBAIMAGE, physMarker(MARKER_ARROW_SYMBOL), (intptr_t)rgba);
 #endif
 
-    return static_cast<int>(CallScintilla(view, SCI_MARKERADD, line, MARKER_ARROW_SYMBOL));
+    return static_cast<int>(CallScintilla(view, SCI_MARKERADD, line, physMarker(MARKER_ARROW_SYMBOL)));
 }
 
 
 void blinkLine(int view, intptr_t line)
 {
-    const int marker = CallScintilla(view, SCI_MARKERGET, line, 0) & MARKER_MASK_ALL;
+    const int marker = logiMask((int)CallScintilla(view, SCI_MARKERGET, line, 0)) & MARKER_MASK_ALL;
 
     for (int i = cBlinkCount; ;)
     {
         if (marker)
             clearMarks(view, line);
         else
-            CallScintilla(view, SCI_MARKERADDSET, line, MARKER_MASK_BLANK);
+            CallScintilla(view, SCI_MARKERADDSET, line, physMask(MARKER_MASK_BLANK));
 
         std::this_thread::sleep_for(std::chrono::milliseconds(cBlinkInterval_ms));
 
         if (marker)
             CallScintilla(view, SCI_MARKERADDSET, line, marker);
         else
-            CallScintilla(view, SCI_MARKERDELETE, line, MARKER_BLANK);
+            CallScintilla(view, SCI_MARKERDELETE, line, physMarker(MARKER_BLANK));
 
         if (--i == 0)
             break;
@@ -424,7 +436,7 @@ void setCompareView(int view, bool showMargin, int blankColor, int caretLineTran
                 CallScintilla(view, SCI_SETMARGINS, marginNum + 1, 0);
 
             CallScintilla(view, SCI_SETMARGINMASKN,      marginNum,
-                          (intptr_t)(MARKER_MASK_SYMBOL | MARKER_MASK_ARROW));
+                          (intptr_t)physMask(MARKER_MASK_SYMBOL | MARKER_MASK_ARROW));
             CallScintilla(view, SCI_SETMARGINWIDTHN,      marginNum, gMarginWidth);
             CallScintilla(view, SCI_SETMARGINSENSITIVEN,  marginNum, true);
         }
@@ -565,21 +577,21 @@ void clearWindow(int view, bool clearIndicators)
 {
     CallScintilla(view, SCI_ANNOTATIONCLEARALL, 0, 0);
 
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_CHANGED_LINE, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_ADDED_LINE, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_REMOVED_LINE, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_MOVED_LINE, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_CHANGED_SYMBOL, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_CHANGED_LOCAL_SYMBOL, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_ADDED_SYMBOL, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_ADDED_LOCAL_SYMBOL, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_REMOVED_SYMBOL, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_REMOVED_LOCAL_SYMBOL, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_MOVED_LINE_SYMBOL, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_MOVED_BLOCK_BEGIN_SYMBOL, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_MOVED_BLOCK_MID_SYMBOL, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_MOVED_BLOCK_END_SYMBOL, 0);
-    CallScintilla(view, SCI_MARKERDELETEALL, MARKER_ARROW_SYMBOL, 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_CHANGED_LINE), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_ADDED_LINE), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_REMOVED_LINE), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_MOVED_LINE), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_CHANGED_SYMBOL), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_CHANGED_LOCAL_SYMBOL), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_ADDED_SYMBOL), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_ADDED_LOCAL_SYMBOL), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_REMOVED_SYMBOL), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_REMOVED_LOCAL_SYMBOL), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_MOVED_LINE_SYMBOL), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_MOVED_BLOCK_BEGIN_SYMBOL), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_MOVED_BLOCK_MID_SYMBOL), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_MOVED_BLOCK_END_SYMBOL), 0);
+    CallScintilla(view, SCI_MARKERDELETEALL, physMarker(MARKER_ARROW_SYMBOL), 0);
 
     if (clearIndicators)
         clearChangedIndicatorFull(view);
@@ -763,7 +775,7 @@ void hideLines(int view, int hideMarkMask, bool hideUnmarked)
 
             if (startLine == linesCount) break;
 
-            endLine = CallScintilla(view, SCI_MARKERNEXT, startLine, otherMarkMask);
+            endLine = CallScintilla(view, SCI_MARKERNEXT, startLine, physMask(otherMarkMask));
             if (endLine < 0) endLine = linesCount;
         }
         else

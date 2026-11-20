@@ -53,25 +53,42 @@ struct UserSettings;  // forward declaration
 // collision would hit the LINE background markers, so we dodge entirely.
 // The enum stays authoritative: every mask and Scintilla call derives from it.
 // MUST match the private copy in Engine/Engine.cpp.
+// npplnx-8pu.16 — the enum is back to the LOGICAL macOS/Windows shape
+// (contiguous 0..15); physical Scintilla ids depend on the host layout,
+// detected once via the git-gutter margin-mask probe (D2):
+//   legacy host (git gutter on markers 2/3/4): physical = {0,1,5..18}
+//     — the historical Linux dodge around gutter/bookmark/history/fold
+//   remapped host (gutter on 15/16/17):        physical = logical 0..15
+//     — the Windows-parity layout; 15 overlaps git-added, accepted per
+//     D4 because our symbols are only DEFINED while a compare is live.
+// All masks stay logical; translation happens at the SCI boundary via
+// physMarker()/physMask()/logiMask() below.
 enum Marker_t
 {
     MARKER_CHANGED_LINE = 0,
-    MARKER_ADDED_LINE   = 1,
-    MARKER_REMOVED_LINE = 5,
-    MARKER_MOVED_LINE   = 6,
-    MARKER_BLANK        = 7,
-    MARKER_CHANGED_SYMBOL = 8,
-    MARKER_CHANGED_LOCAL_SYMBOL = 9,
-    MARKER_ADDED_SYMBOL         = 10,
-    MARKER_ADDED_LOCAL_SYMBOL   = 11,
-    MARKER_REMOVED_SYMBOL       = 12,
-    MARKER_REMOVED_LOCAL_SYMBOL = 13,
-    MARKER_MOVED_LINE_SYMBOL    = 14,
-    MARKER_MOVED_BLOCK_BEGIN_SYMBOL = 15,
-    MARKER_MOVED_BLOCK_MID_SYMBOL   = 16,
-    MARKER_MOVED_BLOCK_END_SYMBOL   = 17,
-    MARKER_ARROW_SYMBOL             = 18
+    MARKER_ADDED_LINE,
+    MARKER_REMOVED_LINE,
+    MARKER_MOVED_LINE,
+    MARKER_BLANK,
+    MARKER_CHANGED_SYMBOL,
+    MARKER_CHANGED_LOCAL_SYMBOL,
+    MARKER_ADDED_SYMBOL,
+    MARKER_ADDED_LOCAL_SYMBOL,
+    MARKER_REMOVED_SYMBOL,
+    MARKER_REMOVED_LOCAL_SYMBOL,
+    MARKER_MOVED_LINE_SYMBOL,
+    MARKER_MOVED_BLOCK_BEGIN_SYMBOL,
+    MARKER_MOVED_BLOCK_MID_SYMBOL,
+    MARKER_MOVED_BLOCK_END_SYMBOL,
+    MARKER_ARROW_SYMBOL
 };
+
+extern bool cpLegacyLayout;
+inline int physMarker(int m)   { return (cpLegacyLayout && m >= 2) ? m + 3 : m; }
+inline int physMask(int mask)
+{ return cpLegacyLayout ? ((mask & 0x3) | ((mask & 0xFFFC) << 3)) : mask; }
+inline int logiMask(int pmask)
+{ return cpLegacyLayout ? ((pmask & 0x3) | ((pmask >> 3) & 0xFFFC)) : pmask; }
 
 
 constexpr int MARKER_MASK_CHANGED       = (1 << MARKER_CHANGED_LINE)   | (1 << MARKER_CHANGED_SYMBOL);
@@ -582,7 +599,7 @@ inline bool isLineAnnotated(int view, intptr_t line)
 
 inline bool isLineMarked(int view, intptr_t line, int markMask)
 {
-    return ((CallScintilla(view, SCI_MARKERGET, line, 0) & markMask) != 0);
+    return ((logiMask((int)CallScintilla(view, SCI_MARKERGET, line, 0)) & markMask) != 0);
 }
 
 

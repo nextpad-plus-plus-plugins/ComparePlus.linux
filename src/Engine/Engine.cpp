@@ -99,28 +99,29 @@
 // ---------------------------------------------------------------------------
 enum Marker_t
 {
-	// Linux port: physical marker ids remapped to skip ids the host occupies —
-	// 2/3/4 are the git gutter's, 20 the bookmark, 21-24 change history,
-	// 25-31 folding. (On macOS/Windows the ids were the raw 0..15 enum values;
-	// keeping the enum authoritative means every mask and Scintilla call keeps
-	// working untouched.) MUST match the enum in CompareHelpers.h.
+	// npplnx-8pu.16: back to the LOGICAL macOS/Windows values (contiguous
+	// 0..15, matching CompareHelpers.h). Physical ids are host-layout
+	// dependent; this file translates ONLY at its single SCI boundary
+	// (markLine) via the extern cpPhysMask() the UI layer provides.
 	MARKER_CHANGED_LINE = 0,
-	MARKER_ADDED_LINE   = 1,
-	MARKER_REMOVED_LINE = 5,
-	MARKER_MOVED_LINE   = 6,
-	MARKER_BLANK        = 7,
-	MARKER_CHANGED_SYMBOL = 8,
-	MARKER_CHANGED_LOCAL_SYMBOL = 9,
-	MARKER_ADDED_SYMBOL         = 10,
-	MARKER_ADDED_LOCAL_SYMBOL   = 11,
-	MARKER_REMOVED_SYMBOL       = 12,
-	MARKER_REMOVED_LOCAL_SYMBOL = 13,
-	MARKER_MOVED_LINE_SYMBOL    = 14,
-	MARKER_MOVED_BLOCK_BEGIN_SYMBOL = 15,
-	MARKER_MOVED_BLOCK_MID_SYMBOL   = 16,
-	MARKER_MOVED_BLOCK_END_SYMBOL   = 17,
-	MARKER_ARROW_SYMBOL             = 18
+	MARKER_ADDED_LINE,
+	MARKER_REMOVED_LINE,
+	MARKER_MOVED_LINE,
+	MARKER_BLANK,
+	MARKER_CHANGED_SYMBOL,
+	MARKER_CHANGED_LOCAL_SYMBOL,
+	MARKER_ADDED_SYMBOL,
+	MARKER_ADDED_LOCAL_SYMBOL,
+	MARKER_REMOVED_SYMBOL,
+	MARKER_REMOVED_LOCAL_SYMBOL,
+	MARKER_MOVED_LINE_SYMBOL,
+	MARKER_MOVED_BLOCK_BEGIN_SYMBOL,
+	MARKER_MOVED_BLOCK_MID_SYMBOL,
+	MARKER_MOVED_BLOCK_END_SYMBOL,
+	MARKER_ARROW_SYMBOL
 };
+
+extern int cpPhysMask(int mask);   // logical->physical (CompareHelpers.cpp)
 
 constexpr int MARKER_MASK_CHANGED		=	(1 << MARKER_CHANGED_LINE)	|	(1 << MARKER_CHANGED_SYMBOL);
 constexpr int MARKER_MASK_CHANGED_LOCAL	=	(1 << MARKER_CHANGED_LINE)	|	(1 << MARKER_CHANGED_LOCAL_SYMBOL);
@@ -2038,7 +2039,7 @@ inline void markLine(int view, intptr_t line, int mark)
 {
 	CallScintilla(view, SCI_ENSUREVISIBLE, line, 0);
 	CallScintilla(view, SCI_SHOWLINES, line, line);
-	CallScintilla(view, SCI_MARKERADDSET, line, mark);
+	CallScintilla(view, SCI_MARKERADDSET, line, cpPhysMask(mark));
 }
 
 

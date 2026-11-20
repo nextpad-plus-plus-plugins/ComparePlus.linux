@@ -102,7 +102,7 @@ void rebuild()
 
         for (intptr_t line = 0; line < lc; ++line)
         {
-            const int m = (int)CallScintilla(v, SCI_MARKERGET, line, 0);
+            const int m = logiMask((int)CallScintilla(v, SCI_MARKERGET, line, 0));
             if (!m)
                 continue;
 
