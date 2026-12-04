@@ -201,6 +201,8 @@ static void cmdHelpAbout();
 static void doCompare(bool selectionOnly, bool findUniqueMode, bool skipSetup = false);
 static void clearCompare(int view);
 static void clearAllCompares();
+static void abandonCompare();
+static void cmdClearActiveCompare();
 static void navigateToDiff(bool forward, bool firstLast);
 static void navigateInChangedLine(bool forward);
 static void setupMarkers();
@@ -663,14 +665,14 @@ static void doCompare(bool selectionOnly, bool findUniqueMode, bool skipSetup)
 
     if (result == CompareResult::COMPARE_ERROR)
     {
-        clearAllCompares();
+        abandonCompare();
         showMessage("ComparePlus", "An error occurred during comparison.");
         return;
     }
 
     if (result == CompareResult::COMPARE_CANCELLED)
     {
-        clearAllCompares();
+        abandonCompare();
         return;
     }
 
@@ -681,14 +683,14 @@ static void doCompare(bool selectionOnly, bool findUniqueMode, bool skipSetup)
             if (confirmDialog("Files Match",
                     "The two files are identical. Clear comparison?", "Clear", "Keep"))
             {
-                clearAllCompares();
+                abandonCompare();
                 return;
             }
         }
         else
         {
             showMessage("ComparePlus", "The two files are identical.");
-            clearAllCompares();
+            abandonCompare();
             return;
         }
     }
@@ -782,6 +784,20 @@ static void clearCompare(int view)
     clearWindow(view, true);
     setNormalView(view);
     unhideAllLines(view);
+}
+
+
+// The compare stopped before compare mode was entered (files match, engine
+// error, user cancel), yet the views were already split and styled for it.
+// clearAllCompares() and the Clear commands all bail out on !compareMode, so
+// calling them here did nothing: the split, the compare margins and the
+// scroll sync stayed behind, and Clear Active/All Compares could not remove
+// them afterwards. Mark the compare active so the regular Clear path undoes
+// all of it, exactly as if the user had chosen Clear.
+static void abandonCompare()
+{
+    compareMode = true;
+    cmdClearActiveCompare();
 }
 
 
